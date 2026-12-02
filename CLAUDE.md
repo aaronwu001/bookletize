@@ -36,7 +36,13 @@ python -m build           # wheel + sdist into dist/
 - Pages are placed as Form XObjects with raw content bytes (never parsed); this keeps heavy PDFs fast
   and avoids pypdf 7's restriction on modifying pages not attached to a writer. Do not switch back to
   `merge_transformed_page` / `transfer_rotation_to_content`.
-- `/Rotate` is handled inside `page_matrix()`, not by modifying the source page.
+- `/Rotate`, `--trim` and auto-rotation are all handled inside `page_placement()`, never by modifying
+  the source page. Each placement is clipped to its slot (`re W n`), which is what makes trim work.
+- `landscape` mode (user's choice, `--landscape` / GUI menu): `rotate` (default) turns a page 90 degrees
+  counter-clockwise when that makes it >5% larger (all-landscape PDF -> top-bound booklet, printer
+  settings unchanged); `split` / `split-rl` cut pages wider than tall at their exact middle into two
+  `Piece`s (L/R); `keep` shrinks. Split halves share one XObject (cache in `impose`).
+- Trim always applies to the outer edges of the whole page; the split line is never trimmed.
 - Must work with pypdf 6 and 7.
 - Several booklets are written to separate files by default; `--merge` puts them in one file.
 - Each booklet is padded to a multiple of 4 independently.
@@ -47,7 +53,7 @@ python -m build           # wheel + sdist into dist/
 
 The owner only has the old single-file `booklet.py`; this repo replaces it. Steps:
 
-1. Ask the owner for their GitHub username, then replace `<your-username>` in `README.md`
+1. Ask the owner for their GitHub username, then replace `aaronwu001` in `README.md`
    and `<你的帳號>` in `docs/使用說明.txt`.
 2. Confirm the name in `LICENSE` (currently "Aaron").
 3. Create a venv, `pip install -e ".[dev]"`, run `pytest -q` (expect all tests to pass).

@@ -24,6 +24,8 @@ Original PDF                    Printed sheet (front)
 - **Automatic padding**: each booklet is padded with blank pages to a multiple of 4, independently of the others.
 - **Signatures** for thick booklets: split a long booklet into smaller stacks that fold flat.
 - **Fast on heavy PDFs**: pages are placed as Form XObjects, so page content is never parsed or rewritten.
+- **Landscape pages**: you choose whether to turn them 90 degrees, split them into two pages (for 2-up scans), or keep them as they are.
+- **Trim** blank page margins before scaling, so the text prints larger.
 - Handles rotated pages, mixed page sizes, A4 / Letter / A3 paper.
 - **Command line and desktop app**: use `bookletize` in a terminal, or `bookletize-gui` for a simple window.
 - One dependency (`pypdf`, version 6 or 7). The GUI uses tkinter, which ships with Python.
@@ -165,6 +167,8 @@ Print   double-sided, FLIP ON SHORT EDGE, actual size (100%)
 | `-o FILE` | Output file name |
 | `--paper` | `a4` (default), `letter`, or `a3` |
 | `--margin MM` | Margin around each page, in millimetres |
+| `--trim MM` | Cut blank margins from every source page before scaling: one value for all sides, or `left,right,top,bottom` (millimetres) |
+| `--landscape MODE` | What to do with pages wider than tall: `rotate` (default), `split`, `split-rl`, or `keep`. See the FAQ |
 | `-V` | Show the version |
 
 **Range syntax**
@@ -202,7 +206,7 @@ Example with 8 pages (1-based):
 | 1 | 8, 1 | 2, 7 |
 | 2 | 6, 3 | 4, 5 |
 
-Each source page is wrapped as a PDF Form XObject and drawn onto a landscape sheet with a single transformation matrix (scale, center, and undo any `/Rotate`).
+Each source page is wrapped as a PDF Form XObject and drawn onto a landscape sheet with a single transformation matrix (undo any `/Rotate`, trim, turn 90 degrees if that fits better, scale, center), inside a clipping rectangle.
 Because the page's drawing commands are copied as raw bytes instead of being parsed, the speed does not depend on how complex the pages are.
 
 ## FAQ
@@ -219,6 +223,37 @@ bookletize book.pdf -s 16
 ```
 
 Note that `-s` splits by page count, so it may cut in the middle of a chapter. Splitting with `-c` lets you choose where the cut happens.
+
+**My PDF has landscape pages.**
+Each slot on the sheet is a portrait half page, so a landscape page left as it is shrinks to about half size.
+Pick what fits your PDF with `--landscape` (or the **Landscape pages** menu in the desktop app). Only pages wider than tall are affected; portrait pages are left alone.
+
+| Mode | Use it for | Result |
+|---|---|---|
+| `rotate` (default) | Real landscape pages: slides, wide tables, one page laid out in two columns | Page turned 90 degrees to fill the slot. Read the booklet sideways, like a calendar that flips upward |
+| `split` | Scans or exports with **two book pages side by side** on each PDF page | Each PDF page is cut at its middle into a left and a right page, each printed as a normal page |
+| `split-rl` | Same, for right-to-left books (e.g. traditional Chinese or Japanese) | Right half comes first |
+| `keep` | You want every page upright | Page shrunk to fit |
+
+```bash
+bookletize scan.pdf --landscape split
+bookletize scan.pdf --landscape split --trim 10      # trim the outer edges of the spread first
+```
+
+When splitting, the cut is always at the exact middle of the page. Anything that crosses the middle (a centered page number, a footnote spanning both columns) is cut in two, so `split` is only right when the two halves really are separate pages.
+`--trim` removes the outer edges of the whole page; the middle is never trimmed.
+
+The summary shows how many pages were turned (**Rotated**) and the page count after splitting (**Pages**).
+
+**The text is too small.**
+Most PDFs have wide blank margins. Trim them before scaling:
+
+```bash
+bookletize notes.pdf --trim 15                 # 15 mm from every side
+bookletize notes.pdf --trim 20,20,12,13        # left, right, top, bottom
+```
+
+Trim only the blank area: anything inside the trimmed margin (page numbers, headers) is cut off.
 
 **I want a blank page after the cover.**
 

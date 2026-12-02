@@ -5,7 +5,7 @@ import argparse
 import sys
 
 from . import __version__
-from .core import MM, PAPER, BookletError, format_summary, make_booklets
+from .core import LANDSCAPE_MODES, MM, PAPER, BookletError, format_summary, make_booklets
 
 EPILOG = """examples:
   bookletize book.pdf                         whole PDF as one booklet
@@ -14,6 +14,8 @@ EPILOG = """examples:
   bookletize book.pdf -c "1-5,9-12" -c 13-30  several ranges in one booklet
   bookletize ch1.pdf ch2.pdf                  one booklet per file
   bookletize book.pdf -c 1-12 -c 13-30 --merge   all booklets in one file
+  bookletize slides.pdf --trim 15             cut 15 mm of blank margin first
+  bookletize scan.pdf --landscape split       2-up scan: cut each page in two
 
 print: double-sided, flip on short edge, actual size (100%)
 """
@@ -41,8 +43,28 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--paper", choices=PAPER, default="a4")
     ap.add_argument("--margin", type=float, default=0, metavar="MM",
                     help="margin around each page, in millimetres")
+    ap.add_argument("--trim", default="0", metavar="MM",
+                    help="cut blank page margins before scaling: one value for all sides, "
+                         "or left,right,top,bottom (millimetres)")
+    ap.add_argument("--landscape", choices=LANDSCAPE_MODES, default="rotate",
+                    help="pages wider than tall: "
+                         + "; ".join(f"{k} = {v}" for k, v in LANDSCAPE_MODES.items())
+                         + " (default: rotate)")
     ap.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
     return ap
+
+
+def parse_trim(text: str) -> tuple:
+    """'10' -> (10,10,10,10) mm; '15,15,8,8' -> left,right,top,bottom. Returned in points."""
+    try:
+        vals = [float(v) for v in text.split(",")]
+    except ValueError:
+        raise BookletError(f"Invalid trim '{text}'") from None
+    if len(vals) == 1:
+        vals *= 4
+    if len(vals) != 4:
+        raise BookletError("Trim needs 1 value or 4 values (left,right,top,bottom)")
+    return tuple(v * MM for v in vals)
 
 
 def main(argv=None) -> int:
@@ -55,6 +77,7 @@ def main(argv=None) -> int:
             print(f"\rBook {n}: side {done}/{total}", end=end, flush=True)
 
     try:
+        trim = parse_trim(args.trim)
         result = make_booklets(
             args.inputs,
             booklets=args.chapter,
@@ -66,6 +89,8 @@ def main(argv=None) -> int:
             margin=args.margin * MM,
             output=args.output,
             progress=progress,
+            trim=trim,
+            landscape=args.landscape,
         )
     except (BookletError, FileNotFoundError) as e:
         print(f"error: {e}", file=sys.stderr)
