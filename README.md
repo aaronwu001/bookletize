@@ -189,6 +189,8 @@ Print   double-sided, FLIP ON SHORT EDGE, actual size (100%)
 | `7` | Page 7 only |
 | `10-` | Page 10 to the end |
 | `1-3,7` | Pages 1 to 3, plus page 7 |
+| `29R-41L` | With `--landscape split`: from the right half of page 29 to the left half of page 41 |
+| `17L` | With `--landscape split`: only the left half of page 17 |
 
 ## Printing
 
@@ -248,6 +250,12 @@ Pick what fits your PDF with `--landscape` (or the **Landscape pages** menu in t
 ```bash
 bookletize scan.pdf --landscape split
 bookletize scan.pdf --landscape split --trim 10      # trim the outer edges of the spread first
+```
+
+With a split mode you can start or end a booklet in the middle of a page by adding `L` or `R` to the page number, so long books can be cut into booklets at column or chapter boundaries:
+
+```bash
+bookletize book.pdf --landscape split --blank-start 1 -c 17L-29R -c 30L-43L -c 43R-54L
 ```
 
 When splitting, the cut is always at the exact middle of the page. Anything that crosses the middle (a centered page number, a footnote spanning both columns) is cut in two, so `split` is only right when the two halves really are separate pages.

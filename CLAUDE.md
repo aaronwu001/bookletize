@@ -43,6 +43,8 @@ python -m build           # wheel + sdist into dist/
   settings unchanged); `split` / `split-rl` cut pages wider than tall at their exact middle into two
   `Piece`s (L/R); `keep` shrinks. Split halves share one XObject (cache in `impose`).
 - Trim always applies to the outer edges of the whole page; the split line is never trimmed.
+- Range specs accept L/R half suffixes (`29R-41L`, `17L`), parsed by `parse_spec()` and turned into
+  `Piece`s by `build_pieces()`; halves are only valid with split modes on landscape pages.
 - Must work with pypdf 6 and 7. CI tests pypdf 6 on the ubuntu-24.04 / Python 3.9 job
   (ubuntu-latest has no Python 3.9).
 - Printable annotations (highlights, comments, filled form fields) are drawn into the page XObject
