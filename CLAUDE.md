@@ -43,6 +43,8 @@ python -m build           # wheel + sdist into dist/
   settings unchanged); `split` / `split-rl` cut pages wider than tall at their exact middle into two
   `Piece`s (L/R); `keep` shrinks. Split halves share one XObject (cache in `impose`).
 - Trim always applies to the outer edges of the whole page; the split line is never trimmed.
+- Range specs accept L/R half suffixes (`29R-41L`, `17L`), parsed by `parse_spec()` and turned into
+  `Piece`s by `build_pieces()`; halves are only valid with split modes on landscape pages.
 - Must work with pypdf 6 and 7.
 - Several booklets are written to separate files by default; `--merge` puts them in one file.
 - Each booklet is padded to a multiple of 4 independently.
@@ -54,7 +56,7 @@ python -m build           # wheel + sdist into dist/
 The owner only has the old single-file `booklet.py`; this repo replaces it. Steps:
 
 1. Ask the owner for their GitHub username, then replace `aaronwu001` in `README.md`
-   and `<你的帳號>` in `docs/使用說明.txt`.
+   and `aaronwu001` in `docs/使用說明.txt`.
 2. Confirm the name in `LICENSE` (currently "Aaron").
 3. Create a venv, `pip install -e ".[dev]"`, run `pytest -q` (expect all tests to pass).
 4. `sudo apt install python3-tk` if needed, then launch `bookletize-gui` once to check it opens.

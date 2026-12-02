@@ -8,6 +8,7 @@ folded in half and stapled along the fold.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Callable, Optional, Sequence
 
@@ -48,30 +49,49 @@ class BookletError(ValueError):
 # --------------------------------------------------------------------------- #
 # Page ordering
 # --------------------------------------------------------------------------- #
-def parse_ranges(spec: str, total: int) -> list[int]:
-    """'1-3,7,10-' -> [0,1,2,6,9,10,...] (0-based). Empty spec = all pages."""
+_TOKEN = re.compile(r"^(\d*)([LR]?)(?:-(\d*)([LR]?))?$", re.IGNORECASE)
+
+
+def parse_spec(spec: str, total: int) -> list[tuple[int, Optional[str], Optional[str]]]:
+    """
+    Parse a page range spec into (page_index, from_half, to_half) entries.
+
+    '1-3,7,10-'  -> pages 1..3, 7, 10..end (whole pages)
+    '29R-41L'    -> from the right half of page 29 to the left half of page 41
+    '17L'        -> only the left half of page 17
+    Halves (L / R) only make sense together with a split landscape mode.
+    """
     if not spec or not spec.strip():
-        return list(range(total))
-    pages = []
+        return [(i, None, None) for i in range(total)]
+    out = []
     for part in spec.split(","):
-        part = part.strip()
+        raw = part
+        part = re.sub(r"\s+", "", part)
         if not part:
             continue
-        try:
-            if "-" in part:
-                a_s, b_s = part.split("-", 1)
-                a = int(a_s) if a_s.strip() else 1
-                b = int(b_s) if b_s.strip() else total
-            else:
-                a = b = int(part)
-        except ValueError:
-            raise BookletError(f"Invalid range '{part}'") from None
+        m = _TOKEN.match(part)
+        if not m or (not m.group(1) and not m.group(3) and "-" not in part):
+            raise BookletError(f"Invalid range '{raw.strip()}'")
+        a_s, a_h, b_s, b_h = m.groups()
+        single = "-" not in part
+        a = int(a_s) if a_s else 1
+        b = a if single else (int(b_s) if b_s else total)
+        if single:
+            b_h = a_h
+        a_h = a_h.upper() or None
+        b_h = (b_h or "").upper() or None
         if not (1 <= a <= b <= total):
-            raise BookletError(f"Invalid range '{part}' (PDF has {total} pages)")
-        pages.extend(range(a - 1, b))
-    if not pages:
+            raise BookletError(f"Invalid range '{raw.strip()}' (PDF has {total} pages)")
+        for p in range(a, b + 1):
+            out.append((p - 1, a_h if p == a else None, b_h if p == b else None))
+    if not out:
         raise BookletError(f"Empty range '{spec}'")
-    return pages
+    return out
+
+
+def parse_ranges(spec: str, total: int) -> list[int]:
+    """'1-3,7,10-' -> [0,1,2,6,9,10,...] (0-based). Empty spec = all pages."""
+    return [i for i, _, _ in parse_spec(spec, total)]
 
 
 def booklet_order(n: int) -> list[tuple[int, int]]:
@@ -115,6 +135,30 @@ def displayed_size(page) -> tuple[float, float]:
     """Width and height of a page as a viewer shows it (after /Rotate)."""
     w, h = float(page.cropbox.width), float(page.cropbox.height)
     return (h, w) if (page.rotation or 0) % 180 else (w, h)
+
+
+def build_pieces(reader, spec: str, landscape: str) -> list[Piece]:
+    """Pages selected by spec, split into halves where the landscape mode says so.
+    L / R suffixes in the spec pick where a range starts or ends inside a page."""
+    splitting = landscape in ("split", "split-rl")
+    order = ["L", "R"] if landscape != "split-rl" else ["R", "L"]
+    pieces = []
+    for idx, first, last in parse_spec(spec, len(reader.pages)):
+        page = reader.pages[idx]
+        w, h = displayed_size(page)
+        if splitting and w > h:
+            i0 = order.index(first) if first else 0
+            i1 = order.index(last) if last else 1
+            if i0 > i1:
+                raise BookletError(f"Page {idx + 1}: {first} comes after {last} in reading order")
+            pieces += [Piece(page, half) for half in order[i0:i1 + 1]]
+        else:
+            if first or last:
+                raise BookletError(
+                    f"Page {idx + 1}{first or last}: left/right halves only work with "
+                    f"--landscape split (or split-rl) on landscape pages")
+            pieces.append(Piece(page))
+    return pieces
 
 
 def expand_pages(pages, landscape: str) -> list[Piece]:
@@ -354,14 +398,14 @@ def make_booklets(
             r = PdfReader(path)
             tag = os.path.splitext(os.path.basename(path))[0]
             label = os.path.basename(path) + (f" p.{page_range}" if page_range else "")
-            plan.append((tag, label, [r.pages[i] for i in parse_ranges(page_range, len(r.pages))]))
+            plan.append((tag, label, build_pieces(r, page_range, landscape)))
     else:
         r = PdfReader(inputs[0])
         specs = booklets or [page_range]
         for n, spec in enumerate(specs, 1):
             label = (", ".join(s.strip() for s in spec.split(",") if s.strip())
                      if spec else f"1-{len(r.pages)}")
-            plan.append((f"book{n}", label, [r.pages[i] for i in parse_ranges(spec, len(r.pages))]))
+            plan.append((f"book{n}", label, build_pieces(r, spec, landscape)))
 
     pw, ph = PAPER[paper]
     sheet_w, sheet_h = ph, pw  # landscape sheet
@@ -375,7 +419,6 @@ def make_booklets(
     result = Result(signature=signature)
     sheet_no = 0
     for n, (tag, label, pages) in enumerate(plan, 1):
-        pages = expand_pages(pages, landscape)
         content = len(pages)
         pages = [None] * blank_start + pages
         groups = split_signatures(pages, signature)

@@ -233,3 +233,48 @@ def test_split_trim_keeps_middle(tmp_path):
     assert abs(tl.ctm[0] - 1) < 1e-9 and abs(tr.ctm[0] - 1) < 1e-9
     assert abs(tl.ctm[4] + 100) < 1e-9   # content x=100 lands at slot x=0
     assert abs(tr.ctm[4] + 400) < 1e-9   # content x=400 lands at slot x=0
+
+
+def test_parse_spec_halves():
+    from bookletize.core import parse_spec
+    assert parse_spec("2R-4L", 5) == [(1, "R", None), (2, None, None), (3, None, "L")]
+    assert parse_spec("3l", 5) == [(2, "L", "L")]
+    assert parse_spec("2-3", 5) == [(1, None, None), (2, None, None)]
+    with pytest.raises(BookletError):
+        parse_spec("2X", 5)
+
+
+def _parts(res_pieces):
+    return [(int(p.page.get_contents().get_data().split()[-1]), p.part) for p in res_pieces]
+
+
+def test_half_page_ranges(tmp_path):
+    from bookletize.core import build_pieces
+    src = make_pdf(tmp_path / "a.pdf", 5, size=(800, 600))
+    r = PdfReader(src)
+    assert _parts(build_pieces(r, "2R-4L", "split")) == [
+        (2, "R"), (3, "L"), (3, "R"), (4, "L")]
+
+
+def test_half_page_ranges_rl(tmp_path):
+    from bookletize.core import build_pieces
+    src = make_pdf(tmp_path / "a.pdf", 3, size=(800, 600))
+    r = PdfReader(src)
+    # right-to-left: R comes first on each page
+    assert _parts(build_pieces(r, "1L-3R", "split-rl")) == [
+        (1, "L"), (2, "R"), (2, "L"), (3, "R")]
+
+
+def test_half_needs_split(tmp_path):
+    src = make_pdf(tmp_path / "a.pdf", 3, size=(800, 600))
+    with pytest.raises(BookletError):
+        make_booklets([src], page_range="1R-2L")
+    with pytest.raises(BookletError):
+        make_booklets([src], page_range="2R-2L", landscape="split")
+
+
+def test_half_page_booklet_end_to_end(tmp_path):
+    src = make_pdf(tmp_path / "a.pdf", 6, size=(800, 600))
+    res = make_booklets([src], booklets=["1L-3L", "3R-6R"], landscape="split", blank_start=1)
+    assert [b.pages for b in res.booklets] == [5, 7]
+    assert [b.sheets for b in res.booklets] == [2, 2]

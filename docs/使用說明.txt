@@ -118,6 +118,8 @@ Windows 不想裝 Python 的話：
   7         只有第 7 頁
   10-       第 10 頁到最後
   1-3,7     第 1 到 3 頁，加上第 7 頁
+  29R-41L   搭配 --landscape split：從第 29 頁右半邊到第 41 頁左半邊
+  17L       搭配 --landscape split：只有第 17 頁的左半邊
 
 
 五、列印設定（很重要）
@@ -170,6 +172,11 @@ PDF 是橫式頁面怎麼辦？
     bookletize scan.pdf --landscape split --trim 10     先裁掉整頁外圍的空白
 
   注意：
+  - 切割模式下，頁碼後面加 L（左半）或 R（右半），
+    就能讓一本從某一頁的中間開始或結束，方便照章節切成好幾本：
+
+      bookletize book.pdf --landscape split --blank-start 1 -c 17L-29R -c 30L-43L
+
   - 切割位置固定在頁面正中間。
     跨過中線的東西（置中的頁碼、橫跨兩欄的註腳）會被切成兩半，
     所以只有左右兩半真的是兩個獨立頁面時才適合用 split。
