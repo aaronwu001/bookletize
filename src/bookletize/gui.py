@@ -16,6 +16,7 @@ from tkinter import filedialog, messagebox, ttk
 from pypdf import PdfReader
 
 from . import __version__
+from .cli import parse_trim
 from .core import MM, PAPER, BookletError, format_summary, make_booklets
 
 HINT = "One booklet per line. Leave empty for the whole PDF.\nExample:  262-269, 273-287, 291-312"
@@ -30,7 +31,7 @@ class App(ttk.Frame):
         self.page_count = 0
 
         root.title(f"bookletize {__version__}")
-        root.minsize(620, 560)
+        root.minsize(640, 680)
         self.grid(sticky="nsew")
         root.columnconfigure(0, weight=1)
         root.rowconfigure(0, weight=1)
@@ -82,6 +83,27 @@ class App(ttk.Frame):
         self.sig_var = tk.StringVar(value="0")
         ttk.Spinbox(opts, from_=0, to=200, increment=4, textvariable=self.sig_var, width=6).grid(
             row=2, column=3, sticky="w", pady=(6, 0), padx=4)
+
+        ttk.Label(opts, text="Trim margins (mm)").grid(row=3, column=0, sticky="w", pady=(6, 0))
+        self.trim_var = tk.StringVar(value="0")
+        ttk.Entry(opts, textvariable=self.trim_var, width=14).grid(
+            row=3, column=1, sticky="w", pady=(6, 0), padx=(4, 16))
+        ttk.Label(opts, text="Trim: one number for all sides, or left,right,top,bottom",
+                  foreground="gray").grid(row=4, column=0, columnspan=4, sticky="w")
+
+        ttk.Label(opts, text="Landscape pages").grid(row=5, column=0, sticky="w", pady=(6, 0))
+        self.landscape_labels = {
+            "Turn 90° to fit": "rotate",
+            "Split into left + right page": "split",
+            "Split, right page first": "split-rl",
+            "Keep upright (shrink)": "keep",
+        }
+        self.landscape_var = tk.StringVar(value="Turn 90° to fit")
+        ttk.Combobox(opts, textvariable=self.landscape_var, values=list(self.landscape_labels),
+                     state="readonly", width=28).grid(row=5, column=1, columnspan=3, sticky="w",
+                                                      pady=(6, 0), padx=4)
+        ttk.Label(opts, text="Split is for scans with two book pages on one PDF page",
+                  foreground="gray").grid(row=6, column=0, columnspan=4, sticky="w")
 
         # ---- output ----
         ttk.Label(self, text="Save as").grid(row=4, column=0, sticky="w")
@@ -165,6 +187,7 @@ class App(ttk.Frame):
             sig = int(self.sig_var.get() or 0)
         except ValueError:
             raise BookletError("Margin, blank pages and signature must be numbers") from None
+        trim = parse_trim(self.trim_var.get().strip() or "0")
         lines = [ln.strip() for ln in self.ranges.get("1.0", "end").splitlines() if ln.strip()]
         return dict(
             inputs=[path],
@@ -176,6 +199,8 @@ class App(ttk.Frame):
             paper=self.paper_var.get(),
             margin=margin * MM,
             output=self.output_var.get().strip() or None,
+            trim=trim,
+            landscape=self.landscape_labels[self.landscape_var.get()],
         )
 
     def run(self) -> None:

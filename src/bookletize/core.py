@@ -31,6 +31,14 @@ PAPER = {  # portrait (width, height) in points
 
 MM = 72 / 25.4  # points per millimetre
 
+# How to handle pages that are wider than tall
+LANDSCAPE_MODES = {
+    "rotate": "turn 90 degrees to fill the slot",
+    "split": "cut into a left and a right page (2-up scans)",
+    "split-rl": "cut into two pages, right page first (right-to-left books)",
+    "keep": "leave upright and shrink to fit",
+}
+
 # progress(booklet_number, sides_done, sides_total)
 ProgressFn = Callable[[int, int, int], None]
 
@@ -95,8 +103,51 @@ def split_signatures(pages: list, signature: int) -> list[list]:
 # --------------------------------------------------------------------------- #
 # PDF placement
 # --------------------------------------------------------------------------- #
-def page_matrix(src, x0: float, slot_w: float, slot_h: float, margin: float) -> Transformation:
-    """Transformation that fits src (after its /Rotate) into the slot, centered."""
+Trim = tuple  # (left, right, top, bottom) in points
+
+
+@dataclass(frozen=True, eq=False)
+class Piece:
+    """A page of the source PDF, or its left / right half."""
+    page: object          # pypdf PageObject
+    part: Optional[str] = None  # None, "L" or "R"
+
+
+def displayed_size(page) -> tuple[float, float]:
+    """Width and height of a page as a viewer shows it (after /Rotate)."""
+    w, h = float(page.cropbox.width), float(page.cropbox.height)
+    return (h, w) if (page.rotation or 0) % 180 else (w, h)
+
+
+def expand_pages(pages, landscape: str) -> list[Piece]:
+    """Turn source pages into pieces, splitting landscape pages when asked."""
+    out = []
+    for p in pages:
+        w, h = displayed_size(p)
+        if landscape in ("split", "split-rl") and w > h:
+            first, second = ("L", "R") if landscape == "split" else ("R", "L")
+            out += [Piece(p, first), Piece(p, second)]
+        else:
+            out.append(Piece(p))
+    return out
+
+
+def page_placement(src, x0: float, slot_w: float, slot_h: float, margin: float,
+                   trim: Trim = (0, 0, 0, 0), auto_rotate: bool = True,
+                   part: Optional[str] = None):
+    """
+    Work out how to draw src into the slot [x0, x0 + slot_w] x [0, slot_h].
+
+    The page's own /Rotate is applied first. `trim` (left, right, top, bottom,
+    in points) is cut from the outer edges of the displayed page. If `part` is
+    "L" or "R", only that half of the page (split at its middle) is used. If auto_rotate is on
+    and turning the page 90 degrees lets it be drawn noticeably larger (a
+    landscape page in a portrait slot, or the other way round), it is rotated
+    counter-clockwise, as books do with wide tables.
+
+    Returns (transformation, clip_rect, rotated) where clip_rect is
+    (x, y, w, h) in sheet coordinates.
+    """
     box = src.cropbox
     w, h = float(box.width), float(box.height)
     rot = (src.rotation or 0) % 360
@@ -113,11 +164,36 @@ def page_matrix(src, x0: float, slot_w: float, slot_h: float, margin: float) -> 
         t = t.rotate(90).translate(h, 0)
         w, h = h, w
 
+    # Trim the outer edges of the displayed page, then keep one half if
+    # splitting. The split is always at the middle of the untrimmed page and
+    # the inner edges of the halves are never trimmed.
+    tl, tr, tt, tb = trim
+    mid = w / 2
+    if part == "L":
+        x_from, x_to = tl, mid
+    elif part == "R":
+        x_from, x_to = mid, w - tr
+    else:
+        x_from, x_to = tl, w - tr
+    if x_to - x_from <= 0 or tt + tb >= h:
+        raise BookletError("Trim is larger than the page")
+    t = t.translate(-x_from, -tb)
+    w, h = x_to - x_from, h - tt - tb
+
     avail_w, avail_h = slot_w - 2 * margin, slot_h - 2 * margin
     scale = min(avail_w / w, avail_h / h)
+    rotated = False
+    if auto_rotate:
+        scale_rot = min(avail_w / h, avail_h / w)
+        if scale_rot > scale * 1.05:
+            t = t.rotate(90).translate(h, 0)  # counter-clockwise
+            w, h = h, w
+            scale = scale_rot
+            rotated = True
+
     tx = x0 + margin + (avail_w - w * scale) / 2
     ty = margin + (avail_h - h * scale) / 2
-    return t.scale(scale).translate(tx, ty)
+    return t.scale(scale).translate(tx, ty), (tx, ty, w * scale, h * scale), rotated
 
 
 ANNOT_HIDDEN, ANNOT_PRINT = 2, 4
@@ -218,11 +294,16 @@ def page_as_xobject(writer: PdfWriter, src):
 
 
 def impose(writer: PdfWriter, groups, sheet_w: float, sheet_h: float, margin: float,
-           on_side: Optional[Callable[[int, int], None]] = None) -> None:
-    """Append the imposed sheet sides for a list of signatures to writer."""
+           on_side: Optional[Callable[[int, int], None]] = None,
+           trim: Trim = (0, 0, 0, 0), auto_rotate: bool = True,
+           cache: Optional[dict] = None) -> int:
+    """Append the imposed sheet sides for a list of signatures to writer.
+    Returns the number of pages that were rotated to fit."""
     slot_w = sheet_w / 2
     total = sum(len(g) for g in groups) // 2
     done = 0
+    rotated_count = 0
+    cache = {} if cache is None else cache  # page -> XObject, so split halves share one copy
     for group in groups:
         for left, right in booklet_order(len(group)):
             sheet = writer.add_blank_page(width=sheet_w, height=sheet_h)
@@ -231,10 +312,18 @@ def impose(writer: PdfWriter, groups, sheet_w: float, sheet_h: float, margin: fl
             for idx, x0 in ((left, 0), (right, slot_w)):
                 if group[idx] is None:
                     continue
+                piece = group[idx]
+                key = id(piece.page)
+                if key not in cache:
+                    cache[key] = (piece.page, page_as_xobject(writer, piece.page))
                 name = f"/P{len(xobjects)}"
-                xobjects[NameObject(name)] = page_as_xobject(writer, group[idx])
-                a, b, c, d, e, f = page_matrix(group[idx], x0, slot_w, sheet_h, margin).ctm
-                ops.append(f"q {a:.6f} {b:.6f} {c:.6f} {d:.6f} {e:.4f} {f:.4f} cm {name} Do Q")
+                xobjects[NameObject(name)] = cache[key][1]
+                t, (cx, cy, cw, ch), rotated = page_placement(
+                    piece.page, x0, slot_w, sheet_h, margin, trim, auto_rotate, piece.part)
+                rotated_count += rotated
+                a, b, c, d, e, f = t.ctm
+                ops.append(f"q {cx:.4f} {cy:.4f} {cw:.4f} {ch:.4f} re W n "
+                           f"{a:.6f} {b:.6f} {c:.6f} {d:.6f} {e:.4f} {f:.4f} cm {name} Do Q")
             sheet[NameObject("/Resources")] = DictionaryObject({NameObject("/XObject"): xobjects})
             stream = StreamObject()
             stream.set_data("\n".join(ops).encode())
@@ -242,6 +331,7 @@ def impose(writer: PdfWriter, groups, sheet_w: float, sheet_h: float, margin: fl
             done += 1
             if on_side:
                 on_side(done, total)
+    return rotated_count
 
 
 # --------------------------------------------------------------------------- #
@@ -271,6 +361,7 @@ class BookletInfo:
     sheets: int        # sheets of paper
     stacks: int        # signatures
     location: str      # output file name, or "sheet a-b" when merged
+    rotated: int = 0   # pages turned 90 degrees to fit
 
 
 @dataclass
@@ -295,6 +386,8 @@ def make_booklets(
     margin: float = 0.0,
     output: Optional[str] = None,
     progress: Optional[ProgressFn] = None,
+    trim: Trim = (0, 0, 0, 0),
+    landscape: str = "rotate",
 ) -> Result:
     """
     Create booklet PDF(s).
@@ -312,6 +405,10 @@ def make_booklets(
     output      output path (default: <first input>_booklet.pdf). When several
                 files are written, _book1, _book2... are appended to it.
     progress    callback(booklet_number, sides_done, sides_total).
+    trim        (left, right, top, bottom) in points, cut from the outer edges
+                of every page (the middle is never trimmed when splitting).
+    landscape   what to do with pages wider than tall, see LANDSCAPE_MODES:
+                "rotate" (default), "split", "split-rl" or "keep".
     """
     inputs = list(inputs)
     booklets = [b for b in booklets if b and b.strip()]
@@ -325,6 +422,13 @@ def make_booklets(
         raise BookletError("Use either a single page range or several booklets, not both")
     if booklets and len(inputs) > 1:
         raise BookletError("Several booklets from page ranges need a single input PDF")
+    trim = tuple(float(v) for v in trim)
+    if len(trim) != 4 or min(trim) < 0:
+        raise BookletError("Trim must be 4 values (left, right, top, bottom), each 0 or more")
+    if landscape not in LANDSCAPE_MODES:
+        raise BookletError(f"Unknown landscape mode '{landscape}' "
+                           f"(choose from {', '.join(LANDSCAPE_MODES)})")
+    auto_rotate = landscape == "rotate"
     if paper not in PAPER:
         raise BookletError(f"Unknown paper size '{paper}'")
     pw, ph = PAPER[paper]
@@ -362,9 +466,11 @@ def make_booklets(
 
     split = len(plan) > 1 and not merge
     writer = None if split else PdfWriter()
+    shared: dict = {}
     result = Result(signature=signature)
     sheet_no = 0
     for n, (tag, label, pages) in enumerate(plan, 1):
+        pages = expand_pages(pages, landscape)
         content = len(pages)
         pages = [None] * blank_start + pages
         groups = split_signatures(pages, signature)
@@ -373,19 +479,19 @@ def make_booklets(
         cb = (lambda d, t, n=n: progress(n, d, t)) if progress else None
         if split:
             w = PdfWriter()
-            impose(w, groups, sheet_w, sheet_h, margin, cb)
+            nrot = impose(w, groups, sheet_w, sheet_h, margin, cb, trim, auto_rotate, {})
             out = os.path.splitext(base)[0] + f"_{tag}.pdf"
             with open(out, "wb") as f:
                 w.write(f)
             result.outputs.append(out)
             where = os.path.basename(out)
         else:
-            impose(writer, groups, sheet_w, sheet_h, margin, cb)
+            nrot = impose(writer, groups, sheet_w, sheet_h, margin, cb, trim, auto_rotate, shared)
             a, b = sheet_no + 1, sheet_no + sheets
             where = f"sheet {a}" if a == b else f"sheet {a}-{b}"
         sheet_no += sheets
         result.booklets.append(BookletInfo(n, label, content, slots - content,
-                                           sheets, len(groups), where))
+                                           sheets, len(groups), where, nrot))
 
     if not split:
         with open(base, "wb") as f:
@@ -396,15 +502,20 @@ def make_booklets(
 
 def format_summary(result: Result) -> str:
     """Render the result as a plain-text table."""
-    head = ["#", "Source pages", "Pages", "Blank", "Sheets", "Stacks", "Location"]
+    head = ["#", "Source pages", "Pages", "Blank", "Sheets", "Stacks", "Rotated", "Location"]
     rows = [[str(b.number), b.source, str(b.pages), f"+{b.blank}", str(b.sheets),
-             str(b.stacks), b.location] for b in result.booklets]
-    right = {0, 2, 3, 4, 5}
+             str(b.stacks), str(b.rotated), b.location] for b in result.booklets]
+    right = {0, 2, 3, 4, 5, 6}
+    drop = []
+    if not any(b.rotated for b in result.booklets):
+        drop.append(6)
     if not result.signature:
-        head.pop(5)
-        right = {0, 2, 3, 4}
+        drop.append(5)
+    for i in drop:  # highest index first
+        head.pop(i)
         for row in rows:
-            row.pop(5)
+            row.pop(i)
+    right = {i - sum(1 for d in drop if d < i) for i in right if i not in drop}
     widths = [max(len(head[i]), *(len(r[i]) for r in rows)) for i in range(len(head))]
 
     def line(cells):
@@ -417,4 +528,6 @@ def format_summary(result: Result) -> str:
     out.append(f"Total   {len(result.booklets)} booklet(s), {result.total_sheets} sheet(s) of paper")
     out += [f"Output  {o}" for o in result.outputs]
     out.append("Print   double-sided, FLIP ON SHORT EDGE, actual size (100%)")
+    if any(b.rotated for b in result.booklets):
+        out.append("Note    rotated pages are read by turning the booklet sideways")
     return "\n".join(out)

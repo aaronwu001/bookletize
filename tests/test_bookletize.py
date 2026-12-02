@@ -18,11 +18,11 @@ from bookletize.core import MM, split_signatures
 # --------------------------------------------------------------------------- #
 # helpers
 # --------------------------------------------------------------------------- #
-def make_pdf(path, n, rotate=None):
+def make_pdf(path, n, rotate=None, size=(595, 842)):
     """PDF whose page i (1-based) has the content stream '% PAGE i'."""
     w = PdfWriter()
     for i in range(1, n + 1):
-        page = w.add_blank_page(width=595, height=842)
+        page = w.add_blank_page(width=size[0], height=size[1])
         s = DecodedStreamObject()
         s.set_data(f"% PAGE {i}\n".encode())
         page[NameObject("/Contents")] = w._add_object(s)
@@ -41,8 +41,9 @@ def sides(path):
         ops = page.get_contents().get_data().decode()
         found = []
         for line in ops.splitlines():
-            name = line.split()[-3]
-            x = float(line.split()[5])
+            tok = line.split()
+            name = tok[-3]
+            x = float(tok[1])  # left edge of the clip rectangle
             data = xobjs[name].get_object().get_data().decode()
             found.append((x, int(data.split()[-1])))
         left = next((p for x, p in found if x < 421), None)
@@ -126,10 +127,59 @@ def test_multiple_files(tmp_path):
     assert [o.rsplit("_", 1)[-1] for o in res.outputs] == ["a.pdf", "b.pdf"]
 
 
-def test_rotated_pages_fit_slot(tmp_path):
+def test_page_with_rotate_attribute_is_not_turned_again(tmp_path):
+    # portrait page shown landscape by /Rotate 90 -> turned back to fit the slot
     src = make_pdf(tmp_path / "a.pdf", 4, rotate=90)
     res = make_booklets([src])
-    assert res.total_sheets == 1
+    assert res.booklets[0].rotated == 4
+
+
+def test_portrait_pages_are_not_rotated(tmp_path):
+    src = make_pdf(tmp_path / "a.pdf", 4)
+    assert make_booklets([src]).booklets[0].rotated == 0
+
+
+def test_landscape_pages_are_rotated_and_fill_slot(tmp_path):
+    from bookletize.core import page_placement
+    src = make_pdf(tmp_path / "a.pdf", 4, size=(792, 612))
+    page = PdfReader(src).pages[0]
+    slot_w, slot_h = 841.89 / 2, 595.276
+    _, clip, rotated = page_placement(page, 0, slot_w, slot_h, 0)
+    assert rotated
+    assert abs(clip[2] - slot_w) < 1e-6 or abs(clip[3] - slot_h) < 1e-6
+    _, clip0, rotated0 = page_placement(page, 0, slot_w, slot_h, 0, auto_rotate=False)
+    assert not rotated0
+    assert clip[2] * clip[3] > clip0[2] * clip0[3] * 1.5
+
+
+def test_keep_option(tmp_path):
+    src = make_pdf(tmp_path / "a.pdf", 4, size=(792, 612))
+    assert make_booklets([src], landscape="keep").booklets[0].rotated == 0
+    assert make_booklets([src]).booklets[0].rotated == 4
+
+
+def test_trim_makes_page_larger(tmp_path):
+    from bookletize.core import page_placement
+    src = make_pdf(tmp_path / "a.pdf", 1)
+    page = PdfReader(src).pages[0]
+    a, _, _ = page_placement(page, 0, 420, 595, 0)
+    b, _, _ = page_placement(page, 0, 420, 595, 0, trim=(30, 30, 30, 30))
+    assert b.ctm[0] > a.ctm[0] * 1.05  # ctm[0] is the scale factor
+
+
+def test_trim_too_large(tmp_path):
+    src = make_pdf(tmp_path / "a.pdf", 4)
+    with pytest.raises(BookletError):
+        make_booklets([src], trim=(400, 400, 0, 0))
+
+
+def test_parse_trim():
+    from bookletize.cli import parse_trim
+    from bookletize.core import MM
+    assert parse_trim("10") == tuple([10 * MM] * 4)
+    assert parse_trim("1,2,3,4") == (MM, 2 * MM, 3 * MM, 4 * MM)
+    with pytest.raises(BookletError):
+        parse_trim("1,2")
 
 
 def test_invalid_signature(tmp_path):
@@ -268,3 +318,59 @@ def test_annotations_with_shared_resources(tmp_path):
     w.write(path)
     placed = placed_annots(make_booklets([path]).outputs[0])
     assert {p: [t for t, _ in a] for p, a in placed.items()} == {1: ["A1"], 2: ["A2"], 3: ["A3"], 4: ["A4"]}
+
+
+def test_split_landscape_pages(tmp_path):
+    src = make_pdf(tmp_path / "a.pdf", 2, size=(792, 612))
+    res = make_booklets([src], landscape="split")
+    b = res.booklets[0]
+    assert (b.pages, b.blank, b.sheets, b.rotated) == (4, 0, 1, 0)
+    # one XObject per source page even though each is used twice
+    xobjs = set()
+    for page in PdfReader(res.outputs[0]).pages:
+        for ref in page["/Resources"]["/XObject"].values():
+            xobjs.add(ref.idnum)
+    assert len(xobjs) == 2
+
+
+def test_split_halves_left_then_right(tmp_path):
+    from bookletize.core import Piece, page_placement
+    src = make_pdf(tmp_path / "a.pdf", 1, size=(800, 600))
+    page = PdfReader(src).pages[0]
+    tl, _, _ = page_placement(page, 0, 400, 600, 0, part="L")
+    tr, _, _ = page_placement(page, 0, 400, 600, 0, part="R")
+    # the right half is shifted left by half the page width (times the scale)
+    assert tl.ctm[0] == tr.ctm[0]
+    assert abs((tl.ctm[4] - tr.ctm[4]) - 400 * tl.ctm[0]) < 1e-6
+
+
+def test_split_rl_order(tmp_path):
+    from bookletize.core import expand_pages
+    src = make_pdf(tmp_path / "a.pdf", 1, size=(800, 600))
+    page = PdfReader(src).pages[0]
+    assert [p.part for p in expand_pages([page], "split")] == ["L", "R"]
+    assert [p.part for p in expand_pages([page], "split-rl")] == ["R", "L"]
+
+
+def test_split_leaves_portrait_pages(tmp_path):
+    src = make_pdf(tmp_path / "a.pdf", 4)
+    assert make_booklets([src], landscape="split").booklets[0].pages == 4
+
+
+def test_unknown_landscape_mode(tmp_path):
+    src = make_pdf(tmp_path / "a.pdf", 4)
+    with pytest.raises(BookletError):
+        make_booklets([src], landscape="sideways")
+
+
+def test_split_trim_keeps_middle(tmp_path):
+    from bookletize.core import page_placement
+    src = make_pdf(tmp_path / "a.pdf", 1, size=(800, 600))
+    page = PdfReader(src).pages[0]
+    # left half after trimming 100 from the left edge: x 100..400 (300 wide)
+    # right half after trimming 100 from the right edge: x 400..700 (300 wide)
+    tl, cl, _ = page_placement(page, 0, 300, 600, 0, trim=(100, 100, 0, 0), part="L")
+    tr, cr, _ = page_placement(page, 0, 300, 600, 0, trim=(100, 100, 0, 0), part="R")
+    assert abs(tl.ctm[0] - 1) < 1e-9 and abs(tr.ctm[0] - 1) < 1e-9
+    assert abs(tl.ctm[4] + 100) < 1e-9   # content x=100 lands at slot x=0
+    assert abs(tr.ctm[4] + 400) < 1e-9   # content x=400 lands at slot x=0

@@ -36,7 +36,13 @@ python -m build           # wheel + sdist into dist/
 - Pages are placed as Form XObjects with raw content bytes (never parsed); this keeps heavy PDFs fast
   and avoids pypdf 7's restriction on modifying pages not attached to a writer. Do not switch back to
   `merge_transformed_page` / `transfer_rotation_to_content`.
-- `/Rotate` is handled inside `page_matrix()`, not by modifying the source page.
+- `/Rotate`, `--trim` and auto-rotation are all handled inside `page_placement()`, never by modifying
+  the source page. Each placement is clipped to its slot (`re W n`), which is what makes trim work.
+- `landscape` mode (user's choice, `--landscape` / GUI menu): `rotate` (default) turns a page 90 degrees
+  counter-clockwise when that makes it >5% larger (all-landscape PDF -> top-bound booklet, printer
+  settings unchanged); `split` / `split-rl` cut pages wider than tall at their exact middle into two
+  `Piece`s (L/R); `keep` shrinks. Split halves share one XObject (cache in `impose`).
+- Trim always applies to the outer edges of the whole page; the split line is never trimmed.
 - Must work with pypdf 6 and 7. CI tests pypdf 6 on the ubuntu-24.04 / Python 3.9 job
   (ubuntu-latest has no Python 3.9).
 - Printable annotations (highlights, comments, filled form fields) are drawn into the page XObject
