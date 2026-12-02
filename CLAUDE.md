@@ -59,6 +59,10 @@ python -m build           # wheel + sdist into dist/
 - `--margin` is in millimetres on the CLI and GUI; `core.make_booklets(margin=...)` takes points.
 - User-facing text and docs: do not use a double dash as punctuation (CLI flags are fine).
 
+- No side of a printed sheet may be completely empty: many printers "skip blank pages", which shifts
+  every following side and scrambles the booklet. `impose()` prints the cover title (blank_start +
+  cover_label) or BLANK_NOTE on such sides; tests assert no output page has empty contents.
+
 ## Releasing
 
 Repo: github.com/aaronwu001/bookletize (WSL has `gh` logged in as aaronwu001).

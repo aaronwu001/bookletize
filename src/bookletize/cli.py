@@ -42,6 +42,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="split each booklet into stacks of N pages (multiple of 4)")
     ap.add_argument("--blank-start", type=int, default=0, metavar="N",
                     help="blank pages at the front of each booklet")
+    ap.add_argument("--no-cover-label", action="store_true",
+                    help="leave the blank cover (from --blank-start) empty instead of printing "
+                         "the file name, booklet number and page range on it")
     ap.add_argument("--paper", choices=PAPER, default="a4")
     ap.add_argument("--margin", type=float, default=0, metavar="MM",
                     help="margin around each page, in millimetres")
@@ -87,6 +90,7 @@ def main(argv=None) -> int:
             merge=args.merge,
             signature=args.signature,
             blank_start=args.blank_start,
+            cover_label=not args.no_cover_label,
             paper=args.paper,
             margin=args.margin * MM,
             output=args.output,

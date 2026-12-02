@@ -337,24 +337,76 @@ def page_as_xobject(writer: PdfWriter, src):
     return writer._add_object(xobj.flate_encode())
 
 
+# --------------------------------------------------------------------------- #
+# Text on blank pages
+# --------------------------------------------------------------------------- #
+# Many printers skip pages with nothing on them ("skip blank pages"). In a
+# booklet that shifts every following side by one and scrambles the whole
+# stack, so no side of a sheet may ever be completely empty.
+BLANK_NOTE = "This page is intentionally left blank"
+
+
+def _pdf_text(text: str) -> str:
+    """Encode text as a PDF string literal for a WinAnsi Helvetica font."""
+    raw = text.encode("cp1252", errors="replace").decode("latin-1")
+    return "(" + raw.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ")"
+
+
+def _text_width(text: str, size: float) -> float:
+    """Rough Helvetica width, good enough for centering a short line."""
+    narrow, wide = set("iljtf.,:;'|!I() "), set("mwMW@%")
+    units = sum(0.28 if ch in narrow else 0.85 if ch in wide else 0.56 for ch in text)
+    return units * size
+
+
+def _centered_text(lines, cx: float, cy: float, gray: float = 0.0) -> str:
+    """Drawing commands for lines [(text, size), ...] centered on (cx, cy)."""
+    total = sum(size * 1.4 for _, size in lines)
+    y = cy + total / 2
+    ops = [f"q {gray:.2f} g BT"]
+    for text, size in lines:
+        y -= size * 1.4
+        x = cx - _text_width(text, size) / 2
+        ops.append(f"/BkF {size:.1f} Tf 1 0 0 1 {x:.2f} {y:.2f} Tm {_pdf_text(text)} Tj")
+    ops.append("ET Q")
+    return " ".join(ops)
+
+
+FONT = DictionaryObject({
+    NameObject("/Type"): NameObject("/Font"),
+    NameObject("/Subtype"): NameObject("/Type1"),
+    NameObject("/BaseFont"): NameObject("/Helvetica"),
+    NameObject("/Encoding"): NameObject("/WinAnsiEncoding"),
+})
+
+
 def impose(writer: PdfWriter, groups, sheet_w: float, sheet_h: float, margin: float,
            on_side: Optional[Callable[[int, int], None]] = None,
            trim: Trim = (0, 0, 0, 0), auto_rotate: bool = True,
-           cache: Optional[dict] = None) -> int:
+           cache: Optional[dict] = None, cover: Optional[list] = None) -> int:
     """Append the imposed sheet sides for a list of signatures to writer.
-    Returns the number of pages that were rotated to fit."""
+    Returns the number of pages that were rotated to fit.
+
+    cover: lines [(text, size), ...] printed on the first page of the booklet
+           when that page is blank (a cover added with blank_start).
+    A side of a sheet that would otherwise be completely empty gets a short
+    note, so printers that skip blank pages do not shift the rest of the stack."""
     slot_w = sheet_w / 2
     total = sum(len(g) for g in groups) // 2
     done = 0
     rotated_count = 0
     cache = {} if cache is None else cache  # page -> XObject, so split halves share one copy
-    for group in groups:
+    font_ref = None
+    for g, group in enumerate(groups):
         for left, right in booklet_order(len(group)):
             sheet = writer.add_blank_page(width=sheet_w, height=sheet_h)
             xobjects = DictionaryObject()
             ops = []
+            text_ops = []
             for idx, x0 in ((left, 0), (right, slot_w)):
                 if group[idx] is None:
+                    if cover and g == 0 and idx == 0:
+                        text_ops.append(_centered_text(cover, x0 + slot_w / 2, sheet_h / 2))
                     continue
                 piece = group[idx]
                 key = id(piece.page)
@@ -368,7 +420,17 @@ def impose(writer: PdfWriter, groups, sheet_w: float, sheet_h: float, margin: fl
                 a, b, c, d, e, f = t.ctm
                 ops.append(f"q {cx:.4f} {cy:.4f} {cw:.4f} {ch:.4f} re W n "
                            f"{a:.6f} {b:.6f} {c:.6f} {d:.6f} {e:.4f} {f:.4f} cm {name} Do Q")
-            sheet[NameObject("/Resources")] = DictionaryObject({NameObject("/XObject"): xobjects})
+            if not ops and not text_ops:
+                # nothing on this side at all: print a note in the lower slot area
+                side_note = [(BLANK_NOTE, 8)]
+                text_ops.append(_centered_text(side_note, sheet_w / 2, sheet_h / 2, gray=0.35))
+            resources = DictionaryObject({NameObject("/XObject"): xobjects})
+            if text_ops:
+                if font_ref is None:
+                    font_ref = writer._add_object(FONT.clone(writer))
+                resources[NameObject("/Font")] = DictionaryObject({NameObject("/BkF"): font_ref})
+                ops += text_ops
+            sheet[NameObject("/Resources")] = resources
             stream = StreamObject()
             stream.set_data("\n".join(ops).encode())
             sheet[NameObject("/Contents")] = writer._add_object(stream)
@@ -426,6 +488,7 @@ def make_booklets(
     merge: bool = False,
     signature: int = 0,
     blank_start: int = 0,
+    cover_label: bool = True,
     paper: str = "a4",
     margin: float = 0.0,
     output: Optional[str] = None,
@@ -444,6 +507,8 @@ def make_booklets(
     merge       put all booklets in one output PDF.
     signature   pages per signature (multiple of 4), 0 = off.
     blank_start blank pages inserted at the front of every booklet.
+    cover_label print the file name, booklet number and page range on the
+                blank cover (only when blank_start > 0).
     paper       key of PAPER.
     margin      margin around each page, in points.
     output      output path (default: <first input>_booklet.pdf). When several
@@ -495,14 +560,15 @@ def make_booklets(
                 tag = f"{stem}_{k}"
             tags.add(tag.lower())
             label = os.path.basename(path) + (f" p.{page_range}" if page_range else "")
-            plan.append((tag, label, build_pieces(r, page_range, landscape)))
+            plan.append((tag, label, build_pieces(r, page_range, landscape), stem))
     else:
         r = open_pdf(inputs[0])
         specs = booklets or [page_range]
         for n, spec in enumerate(specs, 1):
             label = (", ".join(s.strip() for s in spec.split(",") if s.strip())
                      if spec else f"1-{len(r.pages)}")
-            plan.append((f"book{n}", label, build_pieces(r, spec, landscape)))
+            stem = os.path.splitext(os.path.basename(inputs[0]))[0]
+            plan.append((f"book{n}", label, build_pieces(r, spec, landscape), stem))
 
     base = output or os.path.splitext(inputs[0])[0] + "_booklet.pdf"
     if not base.lower().endswith(".pdf"):
@@ -513,7 +579,13 @@ def make_booklets(
     shared: dict = {}
     result = Result(signature=signature)
     sheet_no = 0
-    for n, (tag, label, pages) in enumerate(plan, 1):
+    for n, (tag, label, pages, stem) in enumerate(plan, 1):
+        cover = None
+        if cover_label and blank_start > 0:
+            cover = [(stem, 14)]
+            if len(plan) > 1:
+                cover.append((f"Book {n} of {len(plan)}", 11))
+            cover.append((f"Pages {label}", 10))
         content = len(pages)
         pages = [None] * blank_start + pages
         groups = split_signatures(pages, signature)
@@ -522,14 +594,15 @@ def make_booklets(
         cb = (lambda d, t, n=n: progress(n, d, t)) if progress else None
         if split:
             w = PdfWriter()
-            nrot = impose(w, groups, sheet_w, sheet_h, margin, cb, trim, auto_rotate, {})
+            nrot = impose(w, groups, sheet_w, sheet_h, margin, cb, trim, auto_rotate, {}, cover)
             out = os.path.splitext(base)[0] + f"_{tag}.pdf"
             with open(out, "wb") as f:
                 w.write(f)
             result.outputs.append(out)
             where = os.path.basename(out)
         else:
-            nrot = impose(writer, groups, sheet_w, sheet_h, margin, cb, trim, auto_rotate, shared)
+            nrot = impose(writer, groups, sheet_w, sheet_h, margin, cb, trim, auto_rotate, shared,
+                          cover)
             a, b = sheet_no + 1, sheet_no + sheets
             where = f"sheet {a}" if a == b else f"sheet {a}-{b}"
         sheet_no += sheets

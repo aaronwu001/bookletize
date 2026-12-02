@@ -419,3 +419,51 @@ def test_half_page_booklet_end_to_end(tmp_path):
     res = make_booklets([src], booklets=["1L-3L", "3R-6R"], landscape="split", blank_start=1)
     assert [b.pages for b in res.booklets] == [5, 7]
     assert [b.sheets for b in res.booklets] == [2, 2]
+
+
+# --------------------------------------------------------------------------- #
+# no completely blank sides (printers that skip blank pages)
+# --------------------------------------------------------------------------- #
+def _side_is_empty(page):
+    return not page.get_contents().get_data().strip()
+
+
+@pytest.mark.parametrize("n,blank", [(1, 0), (5, 1), (6, 2), (2, 3), (29, 1), (30, 1)])
+def test_no_side_is_completely_empty(tmp_path, n, blank):
+    src = make_pdf(tmp_path / "a.pdf", n)
+    for label in (True, False):
+        res = make_booklets([src], blank_start=blank, cover_label=label,
+                            output=str(tmp_path / f"o{label}.pdf"))
+        pages = PdfReader(res.outputs[0]).pages
+        assert not any(_side_is_empty(p) for p in pages)
+
+
+def test_blank_side_gets_note(tmp_path):
+    # 30 pages + 1 blank cover -> 32: the outer sheet's front holds the
+    # padding page and the blank cover, nothing else
+    src = make_pdf(tmp_path / "a.pdf", 30)
+    res = make_booklets([src], blank_start=1, cover_label=False)
+    first = PdfReader(res.outputs[0]).pages[0].get_contents().get_data()
+    assert b"intentionally left blank" in first
+
+
+def test_cover_label(tmp_path):
+    src = make_pdf(tmp_path / "My Book.pdf", 20)
+    res = make_booklets([src], booklets=["1-6", "7-20"], blank_start=1)
+    for i, out in enumerate(res.outputs, 1):
+        first = PdfReader(out).pages[0].get_contents().get_data()
+        assert b"(My Book)" in first
+        assert f"(Book {i} of 2)".encode() in first
+    assert b"(Pages 7-20)" in PdfReader(res.outputs[1]).pages[0].get_contents().get_data()
+
+
+def test_no_cover_label_without_blank_start(tmp_path):
+    src = make_pdf(tmp_path / "a.pdf", 8)
+    res = make_booklets([src])
+    for page in PdfReader(res.outputs[0]).pages:
+        assert b"Tj" not in page.get_contents().get_data()
+
+
+def test_pdf_text_escaping():
+    from bookletize.core import _pdf_text
+    assert _pdf_text("a(b)\\c") == "(a\\(b\\)\\\\c)"

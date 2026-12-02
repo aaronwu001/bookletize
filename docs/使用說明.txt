@@ -113,6 +113,7 @@ Windows 不想裝 Python 的話：
   --merge           所有本合成一個 PDF（預設是每本一個檔案）
   -s 頁數           分冊（signature），每 N 頁自成一小疊，N 必須是 4 的倍數
   --blank-start N   在每一本最前面加 N 頁空白
+  --no-cover-label  空白封面上不要印檔名、第幾本、頁碼範圍（預設會印）
   -o 檔名           指定輸出檔名
   --paper 紙張      a4（預設）、letter、a3
   --margin 數值     每頁四周留白，單位是 mm
@@ -199,11 +200,21 @@ PDF 是橫式頁面怎麼辦？
 
   只能裁空白的部分，裁到的頁碼或頁首會被切掉。
 
-想要封面後面空一頁？
-  用 --blank-start 1，每一本前面都會多一頁空白。
+想要空白封面？
+  用 --blank-start 1，每一本前面都會多一頁空白當封面。
 
     bookletize book.pdf -c 1-12 -c 13-30 --blank-start 1
+
+  封面上會印檔名、第幾本（例如 Book 2 of 17）和頁碼範圍，方便整理。
+  不想印的話，加上 --no-cover-label。
 
 印出來順序不對？
   通常是印表機設成 Flip on long edge。
   改成 Flip on short edge 再印一次。
+
+第一張是對的，後面全部錯開、左右顛倒或上下翻轉？
+  是印表機跳過了空白頁。很多印表機有「跳過空白頁」（Skip blank pages）的設定，
+  只要跳過一面，後面每一面都會印到錯的那張紙上。
+  1.2.1 版開始，程式不會再產生完全空白的一面：
+  空白的一面會印一行小字 "This page is intentionally left blank"，空白封面會印標題。
+  如果用別的 PDF 還是遇到，就到印表機設定關掉「跳過空白頁」。

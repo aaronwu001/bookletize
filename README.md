@@ -174,6 +174,7 @@ Print   double-sided, FLIP ON SHORT EDGE, actual size (100%)
 | `--merge` | Write all booklets into one PDF (default: one PDF per booklet) |
 | `-s N` | Signatures: split each booklet into stacks of N pages (N must be a multiple of 4) |
 | `--blank-start N` | Insert N blank pages at the front of each booklet |
+| `--no-cover-label` | Leave the blank cover empty (by default it shows the file name, booklet number and page range) |
 | `-o FILE` | Output file name |
 | `--paper` | `a4` (default), `letter`, or `a3` |
 | `--margin MM` | Margin around each page, in millimetres |
@@ -273,14 +274,20 @@ bookletize notes.pdf --trim 20,20,12,13        # left, right, top, bottom
 
 Trim only the blank area: anything inside the trimmed margin (page numbers, headers) is cut off.
 
-**I want a blank page after the cover.**
+**I want a blank cover.**
 
 ```bash
 bookletize book.pdf --blank-start 1
 ```
 
+The blank cover shows the file name, the booklet number (e.g. "Book 2 of 17") and the page range, so a stack of booklets is easy to sort. Add `--no-cover-label` to leave it empty.
+
 **The printed pages are in the wrong order.**
 The printer is probably set to "Flip on long edge". Switch to **Flip on short edge** and print again.
+
+**The first sheet is fine, but the rest are shifted, mirrored or upside down.**
+The printer skipped a blank page. Many printers have a "Skip blank pages" option, and one skipped side moves every following side onto the wrong sheet.
+Since version 1.2.1, bookletize never produces a completely empty side: a side with nothing on it gets a short "This page is intentionally left blank" note, and a blank cover gets a title. If you still see this with another PDF, turn off "Skip blank pages" in the printer settings.
 
 ## Use it from Python
 

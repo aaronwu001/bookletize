@@ -62,7 +62,10 @@ class App(ttk.Frame):
 
         self.merge_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(opts, text="Merge all booklets into one PDF",
-                        variable=self.merge_var).grid(row=0, column=0, columnspan=4, sticky="w")
+                        variable=self.merge_var).grid(row=0, column=0, columnspan=2, sticky="w")
+        self.cover_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(opts, text="Title on blank cover",
+                        variable=self.cover_var).grid(row=0, column=2, columnspan=2, sticky="w")
 
         ttk.Label(opts, text="Paper").grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.paper_var = tk.StringVar(value="a4")
@@ -196,6 +199,7 @@ class App(ttk.Frame):
             merge=self.merge_var.get(),
             signature=sig,
             blank_start=blank,
+            cover_label=self.cover_var.get(),
             paper=self.paper_var.get(),
             margin=margin * MM,
             output=self.output_var.get().strip() or None,
