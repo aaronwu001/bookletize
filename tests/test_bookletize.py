@@ -322,7 +322,7 @@ def test_annotations_with_shared_resources(tmp_path):
 
 def test_split_landscape_pages(tmp_path):
     src = make_pdf(tmp_path / "a.pdf", 2, size=(792, 612))
-    res = make_booklets([src], landscape="split")
+    res = make_booklets([src], landscape="split", keep_spreads=False)
     b = res.booklets[0]
     assert (b.pages, b.blank, b.sheets, b.rotated) == (4, 0, 1, 0)
     # one XObject per source page even though each is used twice
@@ -416,7 +416,8 @@ def test_half_needs_split(tmp_path):
 
 def test_half_page_booklet_end_to_end(tmp_path):
     src = make_pdf(tmp_path / "a.pdf", 6, size=(800, 600))
-    res = make_booklets([src], booklets=["1L-3L", "3R-6R"], landscape="split", blank_start=1)
+    res = make_booklets([src], booklets=["1L-3L", "3R-6R"], landscape="split", blank_start=1,
+                        keep_spreads=False)
     assert [b.pages for b in res.booklets] == [5, 7]
     assert [b.sheets for b in res.booklets] == [2, 2]
 
@@ -467,3 +468,135 @@ def test_no_cover_label_without_blank_start(tmp_path):
 def test_pdf_text_escaping():
     from bookletize.core import _pdf_text
     assert _pdf_text("a(b)\\c") == "(a\\(b\\)\\\\c)"
+
+
+# --------------------------------------------------------------------------- #
+# Physical check: fold the printed sheets and read the booklet
+# --------------------------------------------------------------------------- #
+# These tests do not use booklet_order(). They read what is actually drawn on
+# each printed side of the output PDF, fold the sheets with the physical model
+# in preview.fold_reading_order(), and compare the reading order with the
+# pages that were asked for.
+import itertools
+
+from bookletize.preview import fold_reading_order, make_preview, reading_labels
+
+
+def test_fold_model_by_hand():
+    # one sheet: cover = front right, then back left, back right, front left
+    assert fold_reading_order(2) == [(0, "R"), (1, "L"), (1, "R"), (0, "L")]
+    # two nested sheets
+    assert fold_reading_order(4) == [(0, "R"), (1, "L"), (2, "R"), (3, "L"),
+                                     (3, "R"), (2, "L"), (1, "R"), (0, "L")]
+
+
+def printed_slots(path):
+    """For every printed side: {"L": label, "R": label} read from the drawing commands.
+    label is "<page>" or "<page>L"/"<page>R" for split halves; missing = nothing drawn."""
+    out = []
+    for page in PdfReader(path).pages:
+        xobjs = page["/Resources"]["/XObject"]
+        half_w = float(page.mediabox.width) / 2
+        slots = {}
+        for line in page.get_contents().get_data().decode("latin-1").splitlines():
+            tok = line.split()
+            if "Do" not in tok or "re" not in tok:
+                continue
+            clip_x = float(tok[1])
+            e = float(tok[tok.index("cm") - 2])
+            name = tok[tok.index("Do") - 1]
+            num = int(xobjs[name].get_object().get_data().decode().split()[-1])
+            half = "L" if clip_x < half_w - 1 else "R"
+            part = "R" if e < clip_x - 1 else ""   # right half of a split page is shifted left
+            slots[half] = f"{num}{part}"
+        out.append(slots)
+    return out
+
+
+def read_booklets(result):
+    """Booklet pages in reading order, per booklet, from the printed sheets."""
+    books = []
+    cache = {}
+    for info in result.booklets:
+        sides = cache.setdefault(info.file, printed_slots(info.file))
+        pages, first = [], info.first_side
+        for size in info.group_sizes:
+            for s, half in fold_reading_order(size // 2):
+                pages.append(sides[first + s].get(half))
+            first += size // 2
+        books.append(pages)
+    return books
+
+
+def _expected(pieces):
+    return [f"{p}" for p in pieces]
+
+
+@pytest.mark.parametrize("n,blank,sig", [
+    (n, blank, sig)
+    for n, blank, sig in itertools.product([1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 33],
+                                           [0, 1, 2, 3], [0, 4, 8, 12])
+])
+def test_folded_booklet_reads_in_order(tmp_path, n, blank, sig):
+    src = make_pdf(tmp_path / "a.pdf", n)
+    res = make_booklets([src], blank_start=blank, signature=sig, cover_label=False)
+    pages = read_booklets(res)[0]
+    assert pages[:blank] == [None] * blank                       # blank pages first
+    content = [p for p in pages if p is not None]
+    assert content == [str(i) for i in range(1, n + 1)]          # every page once, in order
+    assert all(p is None for p in pages[blank + n:])             # padding only at the end
+
+
+@pytest.mark.parametrize("ranges,blank", [
+    (["1-3"], 0), (["1-3"], 1), (["2-5"], 1), (["1L-3R"], 1), (["1R-4L"], 1),
+    (["1R-4L"], 0), (["2L-2R", "3R-5R"], 1), (["1-6"], 2), (["1L", "2R-3L"], 0),
+])
+def test_split_pages_read_in_order_and_face_each_other(tmp_path, ranges, blank):
+    src = make_pdf(tmp_path / "a.pdf", 6, size=(800, 600))
+    res = make_booklets([src], booklets=ranges if len(ranges) > 1 else [],
+                        page_range=ranges[0] if len(ranges) == 1 else "",
+                        landscape="split", blank_start=blank, cover_label=False)
+    from bookletize.core import build_pieces
+    reader = PdfReader(src)
+    for spec, pages in zip(ranges, read_booklets(res)):
+        want = [f"{p.page.page_number + 1}{'R' if p.part == 'R' else ''}"
+                for p in build_pieces(reader, spec, "split")]
+        assert [p for p in pages if p is not None] == want
+        assert pages[:blank] == [None] * blank
+        for i, p in enumerate(pages):
+            page_no = i + 1                       # page 1 = cover (right-hand)
+            if p is None:
+                continue
+            if p.endswith("R"):
+                assert page_no % 2 == 1, f"right half {p} on left-hand page {page_no}"
+            else:
+                assert page_no % 2 == 0, f"left half {p} on right-hand page {page_no}"
+                if i + 1 < len(pages) and pages[i + 1] is not None:
+                    # its right half faces it whenever both are in this booklet
+                    if f"{p}R" in want:
+                        assert pages[i + 1] == f"{p}R"
+
+
+def test_merged_booklets_fold_separately(tmp_path):
+    src = make_pdf(tmp_path / "a.pdf", 20)
+    res = make_booklets([src], booklets=["1-5", "6-13", "14-20"], merge=True, blank_start=1,
+                        cover_label=False)
+    books = read_booklets(res)
+    assert [[p for p in b if p] for b in books] == [
+        [str(i) for i in r] for r in (range(1, 6), range(6, 14), range(14, 21))]
+
+
+def test_preview_matches_printed_sheets(tmp_path):
+    src = make_pdf(tmp_path / "a.pdf", 6, size=(800, 600))
+    res = make_booklets([src], booklets=["1-3", "4-6"], landscape="split", blank_start=1)
+    labels = reading_labels(res)
+    printed = read_booklets(res)
+    for lab, pr in zip(labels, printed):
+        assert [l.replace("p.", "").replace("L", "") for l in lab if l.startswith("p.")] == \
+            [p for p in pr if p is not None]
+    path = make_preview(res, str(tmp_path / "preview.pdf"))
+    pages = PdfReader(path).pages
+    # 2 booklets x (cover + spreads + back cover)
+    assert len(pages) == sum(len(b) // 2 + 1 for b in printed)
+    text = pages[1].get_contents().get_data()
+    assert b"page 2" in text and b"p.1L" in text

@@ -66,6 +66,10 @@ class App(ttk.Frame):
         self.cover_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(opts, text="Title on blank cover",
                         variable=self.cover_var).grid(row=0, column=2, columnspan=2, sticky="w")
+        self.preview_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(opts, text="Also make a preview PDF (how it reads after folding)",
+                        variable=self.preview_var).grid(row=7, column=0, columnspan=4, sticky="w",
+                                                        pady=(6, 0))
 
         ttk.Label(opts, text="Paper").grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.paper_var = tk.StringVar(value="a4")
@@ -218,10 +222,17 @@ class App(ttk.Frame):
         self.progress["value"] = 0
         self.write_log("Working...", clear=True)
 
+        want_preview = self.preview_var.get()
+
         def work():
             try:
                 res = make_booklets(
                     progress=lambda n, d, t: self.events.put(("progress", n, d, t)), **kwargs)
+                res.preview = None
+                if want_preview:
+                    from .preview import make_preview
+                    base = kwargs["output"] or os.path.splitext(kwargs["inputs"][0])[0] + "_booklet.pdf"
+                    res.preview = make_preview(res, os.path.splitext(base)[0] + "_preview.pdf")
                 self.events.put(("done", res))
             except Exception as e:  # noqa: BLE001
                 self.events.put(("error", e))
@@ -241,7 +252,10 @@ class App(ttk.Frame):
                     res = ev[1]
                     self.outputs = res.outputs
                     self.progress["value"] = self.progress["maximum"]
-                    self.write_log(format_summary(res), clear=True)
+                    summary = format_summary(res)
+                    if res.preview:
+                        summary += f"\nPreview {res.preview}"
+                    self.write_log(summary, clear=True)
                     self.info_var.set(f"{self.page_count} pages" if self.page_count else "")
                     self.run_btn.configure(state="normal")
                     self.open_btn.configure(state="normal")

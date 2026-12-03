@@ -63,6 +63,13 @@ python -m build           # wheel + sdist into dist/
   every following side and scrambles the booklet. `impose()` prints the cover title (blank_start +
   cover_label) or BLANK_NOTE on such sides; tests assert no output page has empty contents.
 
+- Split pages keep their original sides (`align_spreads()`): an L half always lands on a left-hand
+  (even) booklet page and an R half on a right-hand (odd) page, adding blanks where needed.
+- `preview.py` checks layout independently: it cuts the *printed output* sheets in half and orders
+  them with `fold_reading_order()` (a physical model of short-edge duplex + folding), not with
+  `booklet_order()`. Tests in `test_bookletize.py` do the same from the drawing commands, over many
+  page counts / blank pages / signatures / split ranges. Keep new layout features covered there.
+
 ## Releasing
 
 Repo: github.com/aaronwu001/bookletize (WSL has `gh` logged in as aaronwu001).

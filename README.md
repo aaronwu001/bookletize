@@ -172,6 +172,8 @@ Print   double-sided, FLIP ON SHORT EDGE, actual size (100%)
 | `-r RANGE` | Pages for a single booklet, e.g. `5-40` or `1-3,10-20` |
 | `-c RANGE` | Pages for one booklet; repeat for each booklet. Cannot be combined with `-r` |
 | `--merge` | Write all booklets into one PDF (default: one PDF per booklet) |
+| `--preview` | Also write `<output>_preview.pdf`: every booklet as it reads after printing and folding, each page labelled with its source page. See [Check before printing](#check-before-printing) |
+| `--no-keep-spreads` | With `--landscape split`: do not add blank pages to keep split halves on their original side |
 | `-s N` | Signatures: split each booklet into stacks of N pages (N must be a multiple of 4) |
 | `--blank-start N` | Insert N blank pages at the front of each booklet |
 | `--no-cover-label` | Leave the blank cover empty (by default it shows the file name, booklet number and page range) |
@@ -192,6 +194,18 @@ Print   double-sided, FLIP ON SHORT EDGE, actual size (100%)
 | `1-3,7` | Pages 1 to 3, plus page 7 |
 | `29R-41L` | With `--landscape split`: from the right half of page 29 to the left half of page 41 |
 | `17L` | With `--landscape split`: only the left half of page 17 |
+
+## Check before printing
+
+Add `--preview` (or keep **Also make a preview PDF** ticked in the desktop app):
+
+```bash
+bookletize book.pdf -c 1-12 -c 13-30 --blank-start 1 --preview
+```
+
+`book_booklet_preview.pdf` shows each booklet the way you will see it after printing and folding: the front cover, then every open spread (pages 2-3, 4-5, ...), then the back cover. Under each page is its booklet page number and where it comes from (`p.34L` = left half of PDF page 34, `blank`, `cover`).
+
+The preview is not drawn from the intended page order. It cuts the actual printed sheets of the output PDF in half and folds them with a model of double-sided printing, so a wrong layout would show up as wrong pages in the preview.
 
 ## Printing
 
@@ -258,6 +272,8 @@ With a split mode you can start or end a booklet in the middle of a page by addi
 ```bash
 bookletize book.pdf --landscape split --blank-start 1 -c 17L-29R -c 30L-43L -c 43R-54L
 ```
+
+**Split pages stay as spreads.** With `--landscape split`, the left half of a page is always printed on a left-hand page of the booklet and the right half on the right-hand page facing it, so opening the booklet shows the original page. Where a range would put a half on the wrong side (for example a booklet that starts with a right half), a blank page is added. Use `--no-keep-spreads` to turn this off. For the cleanest booklets, start and end each booklet on whole pages (`-c 34-48`) and use `--blank-start 1`.
 
 When splitting, the cut is always at the exact middle of the page. Anything that crosses the middle (a centered page number, a footnote spanning both columns) is cut in two, so `split` is only right when the two halves really are separate pages.
 `--trim` removes the outer edges of the whole page; the middle is never trimmed.

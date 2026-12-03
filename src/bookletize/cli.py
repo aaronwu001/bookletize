@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from pypdf.errors import PyPdfError
@@ -36,6 +37,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="pages for a single booklet, e.g. 5-40 or 1-3,10-20")
     ap.add_argument("-c", "--chapter", action="append", default=[], metavar="RANGE",
                     help="pages for one booklet; repeat for each booklet")
+    ap.add_argument("--preview", action="store_true",
+                    help="also write <output>_preview.pdf: every booklet as it reads after "
+                         "printing and folding, with each page labelled by its source page")
+    ap.add_argument("--no-keep-spreads", action="store_true",
+                    help="with --landscape split: do not add blank pages to keep the left half of "
+                         "each split page on a left-hand page")
     ap.add_argument("--merge", action="store_true",
                     help="put all booklets in one PDF (default: one PDF per booklet)")
     ap.add_argument("-s", "--signature", type=int, default=0, metavar="N",
@@ -97,7 +104,13 @@ def main(argv=None) -> int:
             progress=progress,
             trim=trim,
             landscape=args.landscape,
+            keep_spreads=not args.no_keep_spreads,
         )
+        preview = None
+        if args.preview:
+            from .preview import make_preview
+            base = args.output or os.path.splitext(args.inputs[0])[0] + "_booklet.pdf"
+            preview = make_preview(result, os.path.splitext(base)[0] + "_preview.pdf")
     except (BookletError, PyPdfError, OSError) as e:
         # OSError: missing input, or output still open in a PDF viewer on Windows
         if tty:
@@ -106,6 +119,8 @@ def main(argv=None) -> int:
         return 2
     print()
     print(format_summary(result))
+    if preview:
+        print(f"Preview {preview}")
     return 0
 
 

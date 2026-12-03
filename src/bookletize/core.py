@@ -337,6 +337,34 @@ def page_as_xobject(writer: PdfWriter, src):
     return writer._add_object(xobj.flate_encode())
 
 
+def piece_label(piece: Optional["Piece"], is_cover: bool = False) -> str:
+    """Short human label of what goes in a slot: 'p.34L', 'p.7', 'cover' or 'blank'."""
+    if piece is None:
+        return "cover" if is_cover else "blank"
+    num = piece.page.page_number
+    num = "?" if num is None or num < 0 else num + 1
+    return f"p.{num}{piece.part or ''}"
+
+
+def align_spreads(pages: list) -> tuple[list, int]:
+    """
+    Insert blank pages so that the halves of a split page sit where they were
+    in the original: every left half on a left-hand page and every right half
+    on a right-hand page, so a whole page shows as one open spread.
+    Page 1 is the cover (right-hand); pages 2, 4, 6... are left-hand pages,
+    so a left half needs an odd index in the list and a right half an even one.
+    Returns the new list and the number of blanks inserted.
+    """
+    out, added = [], 0
+    for piece in pages:
+        part = getattr(piece, "part", None)
+        if (part == "L" and len(out) % 2 == 0) or (part == "R" and len(out) % 2 == 1):
+            out.append(None)
+            added += 1
+        out.append(piece)
+    return out, added
+
+
 # --------------------------------------------------------------------------- #
 # Text on blank pages
 # --------------------------------------------------------------------------- #
@@ -383,12 +411,15 @@ FONT = DictionaryObject({
 def impose(writer: PdfWriter, groups, sheet_w: float, sheet_h: float, margin: float,
            on_side: Optional[Callable[[int, int], None]] = None,
            trim: Trim = (0, 0, 0, 0), auto_rotate: bool = True,
-           cache: Optional[dict] = None, cover: Optional[list] = None) -> int:
+           cache: Optional[dict] = None, cover: Optional[list] = None,
+           labels: Optional[list] = None) -> int:
     """Append the imposed sheet sides for a list of signatures to writer.
     Returns the number of pages that were rotated to fit.
 
     cover: lines [(text, size), ...] printed on the first page of the booklet
            when that page is blank (a cover added with blank_start).
+    labels: if given, (left, right) labels such as ("p.34L", "blank") are
+           appended for every printed side, in output order (used by preview).
     A side of a sheet that would otherwise be completely empty gets a short
     note, so printers that skip blank pages do not shift the rest of the stack."""
     slot_w = sheet_w / 2
@@ -403,6 +434,9 @@ def impose(writer: PdfWriter, groups, sheet_w: float, sheet_h: float, margin: fl
             xobjects = DictionaryObject()
             ops = []
             text_ops = []
+            if labels is not None:
+                labels.append(tuple(piece_label(group[i], cover and g == 0 and i == 0)
+                                    for i in (left, right)))
             for idx, x0 in ((left, 0), (right, slot_w)):
                 if group[idx] is None:
                     if cover and g == 0 and idx == 0:
@@ -468,6 +502,11 @@ class BookletInfo:
     stacks: int        # signatures
     location: str      # output file name, or "sheet a-b" when merged
     rotated: int = 0   # pages turned 90 degrees to fit
+    # where the booklet is in the output, for preview / checking
+    file: str = ""                                   # output PDF path
+    first_side: int = 0                              # index of its first page in that file
+    group_sizes: list = field(default_factory=list)  # booklet pages per signature
+    side_labels: list = field(default_factory=list)  # (left, right) label per printed side
 
 
 @dataclass
@@ -489,6 +528,7 @@ def make_booklets(
     signature: int = 0,
     blank_start: int = 0,
     cover_label: bool = True,
+    keep_spreads: bool = True,
     paper: str = "a4",
     margin: float = 0.0,
     output: Optional[str] = None,
@@ -509,6 +549,9 @@ def make_booklets(
     blank_start blank pages inserted at the front of every booklet.
     cover_label print the file name, booklet number and page range on the
                 blank cover (only when blank_start > 0).
+    keep_spreads with landscape="split": add a blank page where needed so the
+                left half of every split page is on a left-hand page and its
+                right half faces it, as in the original page.
     paper       key of PAPER.
     margin      margin around each page, in points.
     output      output path (default: <first input>_booklet.pdf). When several
@@ -588,26 +631,33 @@ def make_booklets(
             cover.append((f"Pages {label}", 10))
         content = len(pages)
         pages = [None] * blank_start + pages
+        if keep_spreads and landscape == "split":
+            pages, _ = align_spreads(pages)
         groups = split_signatures(pages, signature)
         slots = sum(len(g) for g in groups)
         sheets = slots // 4
         cb = (lambda d, t, n=n: progress(n, d, t)) if progress else None
+        side_labels: list = []
         if split:
             w = PdfWriter()
-            nrot = impose(w, groups, sheet_w, sheet_h, margin, cb, trim, auto_rotate, {}, cover)
+            nrot = impose(w, groups, sheet_w, sheet_h, margin, cb, trim, auto_rotate, {}, cover,
+                          side_labels)
             out = os.path.splitext(base)[0] + f"_{tag}.pdf"
             with open(out, "wb") as f:
                 w.write(f)
             result.outputs.append(out)
-            where = os.path.basename(out)
+            where, file, first_side = os.path.basename(out), out, 0
         else:
             nrot = impose(writer, groups, sheet_w, sheet_h, margin, cb, trim, auto_rotate, shared,
-                          cover)
+                          cover, side_labels)
             a, b = sheet_no + 1, sheet_no + sheets
             where = f"sheet {a}" if a == b else f"sheet {a}-{b}"
+            file, first_side = base, 2 * sheet_no
         sheet_no += sheets
         result.booklets.append(BookletInfo(n, label, content, slots - content,
-                                           sheets, len(groups), where, nrot))
+                                           sheets, len(groups), where, nrot,
+                                           file, first_side, [len(g) for g in groups],
+                                           side_labels))
 
     if not split:
         with open(base, "wb") as f:
