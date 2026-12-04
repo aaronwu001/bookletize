@@ -70,6 +70,13 @@ python -m build           # wheel + sdist into dist/
   `booklet_order()`. Tests in `test_bookletize.py` do the same from the drawing commands, over many
   page counts / blank pages / signatures / split ranges. Keep new layout features covered there.
 
+- `plan.py` (`bookletize-plan`, optional dependency PyMuPDF via the `plan` extra) analyses a PDF and
+  proposes booklet cuts. Heuristics that matter and are covered by `tests/test_plan.py`:
+  running headers/footers = rows at the same height on many pages whose text mostly repeats (digits
+  masked); contents pages = >= 5 dotted leaders; layout two-up = two page numbers per landscape page,
+  two-column = almost no text line crosses the middle; cuts only between whole pages except for
+  two-up scans. Test PDFs there are built with PyMuPDF and must use non-repeating body text.
+
 ## Releasing
 
 Repo: github.com/aaronwu001/bookletize (WSL has `gh` logged in as aaronwu001).

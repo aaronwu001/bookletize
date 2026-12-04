@@ -36,6 +36,14 @@ Windows 不想裝 Python 的話：
   python -m bookletize
   python -m bookletize.gui
 
+選用：長篇書籍的規劃工具 bookletize-plan
+  預設不會安裝（需要另外的套件 PyMuPDF），不裝也不影響其他功能。
+  要用的話這樣安裝：
+
+    pip install "bookletize[plan] @ git+https://github.com/aaronwu001/bookletize.git"
+
+  用法見「五之一」。
+
 
 二、基本用法
 ------------
@@ -132,6 +140,41 @@ Windows 不想裝 Python 的話：
   29R-41L   搭配 --landscape split：從第 29 頁右半邊到第 41 頁左半邊
   17L       搭配 --landscape split：只有第 17 頁的左半邊
 
+
+五之一、長篇的書：自動規劃怎麼切
+--------------------------------
+
+這是選用功能，預設不會安裝，因為它需要另一個套件 PyMuPDF。
+不裝它，其他功能都照常可以用。Windows 的 .exe 也不包含這個功能。
+
+安裝 bookletize 時一起裝規劃工具：
+
+    pip install "bookletize[plan] @ git+https://github.com/aaronwu001/bookletize.git"
+
+已經裝好 bookletize 的話，只要再裝 PyMuPDF：
+
+    pip install pymupdf
+
+沒裝 PyMuPDF 就執行 bookletize-plan，會顯示要安裝什麼。
+
+它不是 AI，是照規則判斷的程式（看每一行字的大小、字型、位置），可以離線使用。
+遇到少見的排版可能會判斷錯，所以印之前一定要看預覽。
+
+然後：
+
+    bookletize-plan book.pdf
+    bookletize-plan book.pdf --first 17 --sheets 10     跳過前面的目錄，每本大約 10 張紙
+
+它會判斷：
+  - 版面：一般直式、橫式單頁（建議轉向）、一頁分兩欄、兩頁並排的掃描檔（建議切割）
+  - 裁邊：根據實際有印東西的範圍，建議可以裁多少（保留 2 mm 安全距離）
+  - 章節：每個部、每一章從哪裡開始
+    頁首頁尾（每頁同一個位置、文字重複）和目錄頁（有點點引導線）不會被誤認成章節
+  - 頁碼：書上印的頁碼和 PDF 頁數的差距
+  - 切法：每本 7 到 12 張紙，盡量從新章節開始，不會把一個部切在中間，
+    只在整頁之間切（兩頁並排的掃描檔可以切在兩頁中間）
+
+最後會印出一行可以直接執行的 bookletize 指令。印之前一定要看預覽。
 
 五、印之前先預覽
 ----------------

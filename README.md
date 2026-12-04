@@ -32,7 +32,8 @@ What a printed booklet looks like ([MP4 version](docs/demo.mp4)):
 - **Trim** blank page margins before scaling, so the text prints larger.
 - Handles rotated pages, mixed page sizes, A4 / Letter / A3 paper.
 - **Command line and desktop app**: use `bookletize` in a terminal, or `bookletize-gui` for a simple window.
-- One dependency (`pypdf`, version 6 or 7). The GUI uses tkinter, which ships with Python.
+- **Optional planner for long books** (`bookletize-plan`): reads a PDF, finds its layout, chapters and margins, and proposes where to cut it into booklets.
+- One dependency (`pypdf`, version 6 or 7). The GUI uses tkinter, which ships with Python. The optional planner also needs PyMuPDF.
 
 ## Installation
 
@@ -40,6 +41,7 @@ What a printed booklet looks like ([MP4 version](docs/demo.mp4)):
 
 Download `bookletize-gui.exe` from the [Releases](https://github.com/aaronwu001/bookletize/releases) page and double-click it.
 Python and all dependencies are bundled inside, so nothing else needs to be installed.
+The optional planner (`bookletize-plan`) is not included in the `.exe`; install it with pip, see below.
 
 - The `.exe` is not code-signed, so Windows SmartScreen may show "Windows protected your PC" the first time.
   Click **More info**, then **Run anyway**. Some antivirus programs also flag PyInstaller builds by mistake.
@@ -67,7 +69,15 @@ This installs two commands:
 | `bookletize` | Command line tool |
 | `bookletize-gui` | Desktop window |
 
-If the commands are not found after installing, use `python -m bookletize` instead of `bookletize`, and `python -m bookletize.gui` instead of `bookletize-gui`.
+**Optional: the planner for long books.** `bookletize-plan` is not installed by default, because it needs an extra package, [PyMuPDF](https://pymupdf.readthedocs.io/). Everything else works without it. To install bookletize together with the planner:
+
+```bash
+pip install "bookletize[plan] @ git+https://github.com/aaronwu001/bookletize.git"
+```
+
+If bookletize is already installed, `pip install pymupdf` is enough. Without PyMuPDF, `bookletize-plan` stops with a message saying what to install.
+
+If the commands are not found after installing, use `python -m bookletize`, `python -m bookletize.gui` and `python -m bookletize.plan` instead.
 
 ## Desktop app
 
@@ -194,6 +204,27 @@ Print   double-sided, FLIP ON SHORT EDGE, actual size (100%)
 | `1-3,7` | Pages 1 to 3, plus page 7 |
 | `29R-41L` | With `--landscape split`: from the right half of page 29 to the left half of page 41 |
 | `17L` | With `--landscape split`: only the left half of page 17 |
+
+## Plan a long book automatically
+
+*Optional: needs PyMuPDF, see [Installation](#with-pip).*
+
+`bookletize-plan` reads a PDF and works out how to print it, then prints a report and a ready-to-run command. It is a rule-based program (no AI, works offline): it reads the size, font and position of every line of text. Unusual layouts can fool it, so always check the preview.
+
+```bash
+bookletize-plan book.pdf
+bookletize-plan book.pdf --first 17 --sheets 10      # skip front matter, about 10 sheets per booklet
+```
+
+It works out:
+
+- **Layout**: normal portrait pages, wide single pages (rotate), one page set in two columns, or two book pages side by side on one PDF page (a 2-up scan, split it). The evidence is printed so you can disagree with `--mode`.
+- **Trim**: how much blank margin can be cut, from the ink on sampled pages (2 mm kept as safety).
+- **Structure**: where parts and chapters start. Running headers and footers are recognised by sitting at the same height on many pages with repeating text, and contents pages by their dotted leaders, so neither is mistaken for a chapter.
+- **Page numbers**: how printed page numbers relate to PDF pages.
+- **Cuts**: booklets of a comfortable size (7 to 12 sheets by default) that start where chapters start, never in the middle of a part, and always between whole pages. For 2-up scans the cut can fall between the two book pages of a PDF page.
+
+Always look at the preview it asks for (`--preview`) before printing. `--json plan.json` saves the whole analysis.
 
 ## Check before printing
 
@@ -330,6 +361,8 @@ src/bookletize/
   core.py      page ordering and PDF placement (shared logic)
   cli.py       command line interface
   gui.py       tkinter desktop window
+  preview.py   preview after folding (physical model of duplex printing)
+  plan.py      optional planner, bookletize-plan (needs PyMuPDF)
 tests/         pytest suite
 scripts/       PyInstaller entry points for the Windows .exe
 ```
@@ -339,3 +372,5 @@ Releases: push a tag like `v1.0.0`; GitHub Actions builds the wheel and the Wind
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+The optional planner uses PyMuPDF, which is licensed separately under the AGPL (or a commercial license from Artifex). It is not installed unless you ask for the `plan` extra, and bookletize itself does not include any of its code.
